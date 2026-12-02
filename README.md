@@ -1,23 +1,39 @@
-# playground-c
+# Playground C
 
-C11 playground, built with [nob.h](https://github.com/tsoding/nob.h).
+C 語言實驗場，由 [nob.h](https://github.com/tsoding/nob.h) 建置。
 
-## Build
+## Bootstrap
 
-Each top-level folder with a `main.c` is one program: `hello-world/main.c` builds to `hello-world/build/main.exe`. `nob` builds them all, skips programs that are up to date, and rebuilds itself when `nob.c` changes. Bootstrap it once:
+第一次使用需要先用任意編譯器編譯出 `nob` 可執行檔，之後就可用 `nob` 建置其他目標(含 `nob` 本身)。  
 
-gcc / clang:
+**gcc / clang**
 
 ```sh
 cc -std=c11 -o nob nob.c
-./nob
-./hello-world/build/main
 ```
 
-MSVC (run in a Developer PowerShell for VS):
+**MSVC**
+
+在 Visual Studio 的 Developer PowerShell 中執行:
 
 ```powershell
-cl /nologo /std:c11 /utf-8 nob.c
-.\nob.exe
-.\hello-world\build\main.exe
+cl.exe /nologo /std:c11 /utf-8 nob.c
+```
+
+## Build
+
+當前目錄下所有資料夾內若存在 `main.c` 就會被視為一個可編譯的目標。
+
+例如：`hello-world/main.c` → `hello-world/build/main`。
+
+編譯所有符合上述模式的目標：
+
+```shell
+$ ./nob
+```
+
+編譯特定幾個目標：
+
+```shell
+$ ./nob TARGET_DIR [...]
 ```

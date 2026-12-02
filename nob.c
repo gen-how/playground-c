@@ -1,121 +1,137 @@
-/* Build script. Bootstrap once, then just run ./nob (it rebuilds itself).
+/* Build script.
  *
- *   gcc/clang: cc -std=c11 -o nob nob.c
- *   MSVC: cl /nologo /std:c11 /utf-8 nob.c  (in a Developer PowerShell)
+ * Every top-level folder that contains a `main.c` is one target.
+ * (e.g. "./hello-world/main.c"  ->  "./hello-world/build/main.exe")
  *
- * Every top-level folder that contains a main.c is one program:
+ * Usage:
+ *   ./nob                     build every program.
+ *   ./nob hello-world [...]   build only the specified targets.
  *
- *   ./hello-world/main.c  ->  ./hello-world/build/main.exe
- *
- * A program is rebuilt only when a .c/.h file in its folder, or nob.c itself,
- * is newer than its executable.
+ * NOTE: `./nob` itself is rebuilt when `nob.c` or `nob.h` is newer than `./nob`
+ * executable.
  */
+
+// Makes the self-rebuild must use the same flags as the bootstrap commands
+// above.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define NOB_REBUILD_URSELF(binary_path, source_path) \
+    "cl.exe", "/nologo", "/std:c11", "/utf-8", nob_temp_sprintf("/Fe:%s", (binary_path)), source_path
+#elif defined(_WIN32) && defined(__clang__)
+#define NOB_REBUILD_URSELF(binary_path, source_path) "clang", "-std=c11", "-o", binary_path, source_path
+#elif defined(_WIN32) && defined(__GNUC__)
+#define NOB_REBUILD_URSELF(binary_path, source_path) "gcc", "-std=c11", "-o", binary_path, source_path
+#else
+#define NOB_REBUILD_URSELF(binary_path, source_path) "cc", "-std=c11", "-o", binary_path, source_path
+#endif
+
 #define NOB_IMPLEMENTATION
-#define NOB_STRIP_PREFIX
 #include "nob.h"
 
-#ifdef _WIN32
-#    define EXE_SUFFIX ".exe"
-#else
-#    define EXE_SUFFIX ""
-#endif
-
-static void append_std_flags(Cmd *cmd)
+static void append_std_flags(Nob_Cmd *cmd)
 {
 #if defined(_MSC_VER) && !defined(__clang__)
-    cmd_append(cmd, "/std:c11", "/utf-8", "/W4", "/WX", "/nologo", "/D_CRT_SECURE_NO_WARNINGS");
+    nob_cmd_append(cmd, "/std:c11", "/utf-8", "/W4", "/WX", "/nologo", "/D_CRT_SECURE_NO_WARNINGS");
 #else
-    cmd_append(cmd, "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-g");
+    nob_cmd_append(cmd, "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-g");
 #endif
 }
 
-static bool is_source_file(const char *name)
+/* If <dir>/main.c exists, <dir> is a folder, so no separate type check. */
+static inline bool is_program(const char *dir) { return nob_file_exists(nob_temp_sprintf("%s/main.c", dir)); }
+
+static bool build_program(const char *dir)
 {
-    String_View sv = sv_from_cstr(name);
-    return sv_end_with(sv, ".c") || sv_end_with(sv, ".h");
-}
-
-/* Returns 1 if rebuilt, 0 if up to date, -1 on error. */
-static int build_program(const char *dir)
-{
-    const char *build_dir = temp_sprintf("%s/build", dir);
-    const char *output = temp_sprintf("%s/main", build_dir);
-    const char *exe = temp_sprintf("%s" EXE_SUFFIX, output);
-
-    /* Inputs for the up-to-date check: nob.c plus every .c/.h in the folder. */
-    File_Paths entries = {0};
-    File_Paths inputs = {0};
-    if (!read_entire_dir(dir, &entries)) {
-        return -1;
-    }
-    da_append(&inputs, "nob.c");
-    da_foreach(const char *, name, &entries)
-    {
-        if (is_source_file(*name)) {
-            da_append(&inputs, temp_sprintf("%s/%s", dir, *name));
-        }
-    }
-    /* Check existence first: on Windows needs_rebuild() reports a missing
-     * build/ folder (ERROR_PATH_NOT_FOUND) as an error, not as "rebuild". */
-    int rebuild = file_exists(exe) ? needs_rebuild(exe, inputs.items, inputs.count) : 1;
-    da_free(entries);
-    da_free(inputs);
-    if (rebuild < 0) {
-        return -1;
-    }
-    if (rebuild == 0) {
-        nob_log(INFO, "%s is up to date", exe);
-        return 0;
+    const char *build_dir = nob_temp_sprintf("%s/build", dir);
+    if (!nob_mkdir_if_not_exists(build_dir)) {
+        return false;
     }
 
-    if (!mkdir_if_not_exists(build_dir)) {
-        return -1;
-    }
-
-    Cmd cmd = {0};
+    Nob_Cmd cmd = {0};
     nob_cc(&cmd);
     append_std_flags(&cmd);
-    nob_cc_output(&cmd, output);
-    nob_cc_inputs(&cmd, temp_sprintf("%s/main.c", dir));
-    bool ok = cmd_run(&cmd);
-    cmd_free(cmd);
-    return ok ? 1 : -1;
+    nob_cc_output(&cmd, nob_temp_sprintf("%s/main", build_dir));
+    nob_cc_inputs(&cmd, nob_temp_sprintf("%s/main.c", dir));
+    bool ok = nob_cmd_run(&cmd);
+    nob_cmd_free(cmd);
+    return ok;
+}
+
+static int compare_names(const void *lhs, const void *rhs)
+{
+    const char *s1 = *(const char *const *)lhs;
+    const char *s2 = *(const char *const *)rhs;
+    return strcmp(s1, s2);
+}
+
+/* Fills `programs` with every top-level folder that has a main.c, sorted by
+ * name so the build order does not depend on the file system.
+ */
+static bool find_all_programs(Nob_File_Paths *programs)
+{
+    Nob_File_Paths entries = {0};
+    if (!nob_read_entire_dir(".", &entries)) {
+        return false;
+    }
+    nob_da_foreach(const char *, name, &entries)
+    {
+        // Skip ".", "..", and hidden folders such as ".git" and ".vscode".
+        if ((*name)[0] != '.' && is_program(*name)) {
+            nob_da_append(programs, *name);
+        }
+    }
+    nob_da_free(entries);
+    qsort(programs->items, programs->count, sizeof(*programs->items), compare_names);
+    return true;
+}
+
+/* Strips trailing path separators, so shell completion ("hello-world/")
+ * gives the same paths as "hello-world".
+ */
+static const char *trim_trailing_separators(const char *arg)
+{
+    size_t len = strlen(arg);
+    while (len > 1 && (arg[len - 1] == '/' || arg[len - 1] == '\\')) {
+        len -= 1;
+    }
+    return nob_temp_sprintf("%.*s", (int)len, arg);
 }
 
 int main(int argc, char **argv)
 {
-    GO_REBUILD_URSELF(argc, argv);
+    NOB_GO_REBUILD_URSELF_PLUS(argc, argv, "nob.h");
+    nob_shift(argv, argc); /* program name */
 
-    File_Paths entries = {0};
-    if (!read_entire_dir(".", &entries)) {
-        return 1;
+    Nob_File_Paths programs = {0};
+    if (argc == 0) {
+        if (!find_all_programs(&programs)) {
+            return 1;
+        }
+        if (programs.count == 0) {
+            nob_log(NOB_WARNING, "No <folder>/main.c found");
+            return 0;
+        }
+    } else {
+        while (argc > 0) {
+            const char *dir = trim_trailing_separators(nob_shift(argv, argc));
+            if (!is_program(dir)) {
+                nob_log(NOB_ERROR, "%s is not a program: %s/main.c not found", dir, dir);
+                return 1;
+            }
+            nob_da_append(&programs, dir);
+        }
     }
 
-    size_t found = 0;
     size_t failed = 0;
-    da_foreach(const char *, name, &entries)
+    nob_da_foreach(const char *, dir, &programs)
     {
-        /* Skip ".", "..", and hidden folders such as .git and .vscode. */
-        if ((*name)[0] == '.' || get_file_type(*name) != FILE_DIRECTORY) {
-            continue;
-        }
-        if (!file_exists(temp_sprintf("%s/main.c", *name))) {
-            continue;
-        }
-
-        found += 1;
-        if (build_program(*name) < 0) {
+        if (!build_program(*dir)) {
             failed += 1;
         }
     }
-    da_free(entries);
 
-    if (found == 0) {
-        nob_log(WARNING, "No <folder>/main.c found");
-    }
     if (failed > 0) {
-        nob_log(ERROR, "%zu of %zu program(s) failed to build", failed, found);
-        return 1;
+        nob_log(NOB_ERROR, "%zu of %zu program(s) failed to build", failed, programs.count);
     }
-    return 0;
+    nob_da_free(programs);
+    return failed > 0 ? 1 : 0;
 }
