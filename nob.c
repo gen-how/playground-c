@@ -64,6 +64,14 @@ static bool build_program(const char *dir)
     nob_cc_inputs(&cmd, nob_temp_sprintf("%s/main.c", dir));
     bool ok = nob_cmd_run(&cmd);
     nob_cmd_free(cmd);
+
+#if defined(_MSC_VER) && !defined(__clang__)
+    // Cleans object files (*.obj).
+    const char *obj = nob_temp_sprintf(BUILD_DIR "/%s.obj", dir);
+    if (ok && nob_file_exists(obj) == 1 && !nob_delete_file(obj)) {
+        return false;
+    }
+#endif
     return ok;
 }
 
