@@ -1,7 +1,8 @@
 /* Build script.
  *
  * Every top-level folder that contains a `main.c` is one target.
- * (e.g. "./hello-world/main.c"  ->  "./hello-world/build/main.exe")
+ * (e.g. "./hello-world/main.c"  ->  "./build/hello-world.exe")
+ * The "build" folder is the output folder, so it is never a target.
  *
  * Usage:
  *   ./nob                     build every program.
@@ -36,20 +37,30 @@ static void append_std_flags(Nob_Cmd *cmd)
 #endif
 }
 
+#define BUILD_DIR "build"
+
 /* If <dir>/main.c exists, <dir> is a folder, so no separate type check. */
-static inline bool is_program(const char *dir) { return nob_file_exists(nob_temp_sprintf("%s/main.c", dir)); }
+static inline bool is_program(const char *dir)
+{
+    return strcmp(dir, BUILD_DIR) != 0 && nob_file_exists(nob_temp_sprintf("%s/main.c", dir));
+}
+
+/* True if `dir` starts with "..", which would put the output outside BUILD_DIR. */
+static bool is_parent_path(const char *dir)
+{
+    return dir[0] == '.' && dir[1] == '.' && (dir[2] == '\0' || dir[2] == '/' || dir[2] == '\\');
+}
 
 static bool build_program(const char *dir)
 {
-    const char *build_dir = nob_temp_sprintf("%s/build", dir);
-    if (!nob_mkdir_if_not_exists(build_dir)) {
+    if (!nob_mkdir_if_not_exists(BUILD_DIR)) {
         return false;
     }
 
     Nob_Cmd cmd = {0};
     nob_cc(&cmd);
     append_std_flags(&cmd);
-    nob_cc_output(&cmd, nob_temp_sprintf("%s/main", build_dir));
+    nob_cc_output(&cmd, nob_temp_sprintf(BUILD_DIR "/%s", dir));
     nob_cc_inputs(&cmd, nob_temp_sprintf("%s/main.c", dir));
     bool ok = nob_cmd_run(&cmd);
     nob_cmd_free(cmd);
@@ -113,6 +124,10 @@ int main(int argc, char **argv)
     } else {
         while (argc > 0) {
             const char *dir = trim_trailing_separators(nob_shift(argv, argc));
+            if (is_parent_path(dir)) {
+                nob_log(NOB_ERROR, "%s is outside this folder: paths starting with \"..\" are not allowed", dir);
+                return 1;
+            }
             if (!is_program(dir)) {
                 nob_log(NOB_ERROR, "%s is not a program: %s/main.c not found", dir, dir);
                 return 1;

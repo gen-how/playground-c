@@ -23,7 +23,8 @@ cl.exe /nologo /std:c11 /utf-8 nob.c
 ## Build
 
 當前目錄下所有資料夾內若存在 `main.c` 就會被視為一個可編譯的目標。  
-例如：`hello-world/main.c` → `hello-world/build/main`。
+例如：`hello-world/main.c` → `build/hello-world`。  
+`build` 資料夾是輸出位置，不會被當成目標；以 `..` 開頭的路徑會被拒絕。
 
 編譯所有符合上述模式的目標：
 
