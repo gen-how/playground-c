@@ -11,5 +11,6 @@
       "icon": "terminal-powershell"
     }
   },
-  "terminal.integrated.defaultProfile.windows": "Developer PowerShell (VS 2022)"
+  "terminal.integrated.defaultProfile.windows": "Developer PowerShell (VS 2022)",
+  "lldb.rpcServer": { "host": "127.0.0.1", "port": 0 }
 }

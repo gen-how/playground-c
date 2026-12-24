@@ -37,3 +37,25 @@ $ ./nob
 ```shell
 $ ./nob TARGET_DIR [...]
 ```
+
+## Debug
+
+安裝 [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) 插件即可使用 VSCode 來除錯。
+
+在設定中啟用偵錯伺服器：
+
+```json
+"lldb.rpcServer": { "host": "127.0.0.1", "port": 0 }
+```
+> 第一次設定需要重新載入視窗。
+
+開啟整合終端機執行：
+
+```shell
+$ which codelldb-launch
+# 檢查 CodeLLDB 有成功帶入偵錯命令
+# ~/.vscode/extensions/vadimcn.vscode-lldb-*.*.*/bin/codelldb-launch
+
+$ codelldb-launch TARGET_EXE [ARG1 ARG2 ...]
+```
+
