@@ -31,7 +31,7 @@
 static void append_std_flags(Nob_Cmd *cmd)
 {
 #if defined(_MSC_VER) && !defined(__clang__)
-    nob_cmd_append(cmd, "/std:c11", "/utf-8", "/W4", "/WX", "/nologo", "/D_CRT_SECURE_NO_WARNINGS");
+    nob_cmd_append(cmd, "/std:c11", "/utf-8", "/W4", "/WX", "/nologo", "/Z7", "/D_CRT_SECURE_NO_WARNINGS");
 #else
     nob_cmd_append(cmd, "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-g");
 #endif
@@ -65,13 +65,6 @@ static bool build_program(const char *dir)
     bool ok = nob_cmd_run(&cmd);
     nob_cmd_free(cmd);
 
-#if defined(_MSC_VER) && !defined(__clang__)
-    // Cleans object files (*.obj).
-    const char *obj = nob_temp_sprintf(BUILD_DIR "/%s.obj", dir);
-    if (ok && nob_file_exists(obj) == 1 && !nob_delete_file(obj)) {
-        return false;
-    }
-#endif
     return ok;
 }
 
