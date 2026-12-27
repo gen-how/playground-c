@@ -38,6 +38,13 @@ $ ./nob
 $ ./nob TARGET_DIR [...]
 ```
 
+加上 `--asan` 會啟用 AddressSanitizer 來偵測記憶體錯誤，輸出檔名會加上 `-asan` 後綴。  
+例如：`hello-world/main.c` → `build/hello-world-asan`。
+
+```shell
+$ ./nob --asan [TARGET_DIR ...]
+```
+
 ## Debug
 
 安裝 [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) 插件即可使用 VSCode 來除錯。

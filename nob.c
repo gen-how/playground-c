@@ -7,6 +7,7 @@
  * Usage:
  *   ./nob                     build every program.
  *   ./nob hello-world [...]   build only the specified targets.
+ *   ./nob --asan [...]        build with AddressSanitizer, as "<target>-asan".
  *
  * NOTE: `./nob` itself is rebuilt when `nob.c` or `nob.h` is newer than `./nob`
  * executable.
@@ -37,6 +38,16 @@ static void append_std_flags(Nob_Cmd *cmd)
 #endif
 }
 
+/* Makes the program stop and report the source line on an invalid memory access. */
+static void append_asan_flags(Nob_Cmd *cmd)
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+    nob_cmd_append(cmd, "/fsanitize=address");
+#else
+    nob_cmd_append(cmd, "-fsanitize=address", "-fno-omit-frame-pointer");
+#endif
+}
+
 #define BUILD_DIR "build"
 
 /* If <dir>/main.c exists, <dir> is a folder, so no separate type check. */
@@ -51,7 +62,7 @@ static bool is_parent_path(const char *dir)
     return dir[0] == '.' && dir[1] == '.' && (dir[2] == '\0' || dir[2] == '/' || dir[2] == '\\');
 }
 
-static bool build_program(const char *dir)
+static bool build_program(const char *dir, bool asan)
 {
     if (!nob_mkdir_if_not_exists(BUILD_DIR)) {
         return false;
@@ -60,7 +71,11 @@ static bool build_program(const char *dir)
     Nob_Cmd cmd = {0};
     nob_cc(&cmd);
     append_std_flags(&cmd);
-    nob_cc_output(&cmd, nob_temp_sprintf(BUILD_DIR "/%s", dir));
+    if (asan) {
+        append_asan_flags(&cmd);
+    }
+    // A separate name keeps the normal build and its .obj file intact.
+    nob_cc_output(&cmd, nob_temp_sprintf(BUILD_DIR "/%s%s", dir, asan ? "-asan" : ""));
     nob_cc_inputs(&cmd, nob_temp_sprintf("%s/main.c", dir));
     bool ok = nob_cmd_run(&cmd);
     nob_cmd_free(cmd);
@@ -113,8 +128,28 @@ int main(int argc, char **argv)
     NOB_GO_REBUILD_URSELF_PLUS(argc, argv, "nob.h");
     nob_shift(argv, argc); /* program name */
 
+    bool asan = false;
     Nob_File_Paths programs = {0};
-    if (argc == 0) {
+    while (argc > 0) {
+        const char *arg = nob_shift(argv, argc);
+        if (strcmp(arg, "--asan") == 0) {
+            asan = true;
+            continue;
+        }
+        const char *dir = trim_trailing_separators(arg);
+        if (is_parent_path(dir)) {
+            nob_log(NOB_ERROR, "%s is outside this folder: paths starting with \"..\" are not allowed", dir);
+            return 1;
+        }
+        if (!is_program(dir)) {
+            nob_log(NOB_ERROR, "%s is not a program: %s/main.c not found", dir, dir);
+            return 1;
+        }
+        nob_da_append(&programs, dir);
+    }
+
+    // No target given: build every program.
+    if (programs.count == 0) {
         if (!find_all_programs(&programs)) {
             return 1;
         }
@@ -122,25 +157,12 @@ int main(int argc, char **argv)
             nob_log(NOB_WARNING, "No <folder>/main.c found");
             return 0;
         }
-    } else {
-        while (argc > 0) {
-            const char *dir = trim_trailing_separators(nob_shift(argv, argc));
-            if (is_parent_path(dir)) {
-                nob_log(NOB_ERROR, "%s is outside this folder: paths starting with \"..\" are not allowed", dir);
-                return 1;
-            }
-            if (!is_program(dir)) {
-                nob_log(NOB_ERROR, "%s is not a program: %s/main.c not found", dir, dir);
-                return 1;
-            }
-            nob_da_append(&programs, dir);
-        }
     }
 
     size_t failed = 0;
     nob_da_foreach(const char *, dir, &programs)
     {
-        if (!build_program(*dir)) {
+        if (!build_program(*dir, asan)) {
             failed += 1;
         }
     }
