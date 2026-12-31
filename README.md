@@ -22,23 +22,45 @@ cl.exe /nologo /std:c11 /utf-8 nob.c
 
 ## Build
 
-當前目錄下所有資料夾內若存在 `main.c` 就會被視為一個可編譯的目標。  
-例如：`hello-world/main.c` → `build/hello-world`。  
-`build` 資料夾是輸出位置，不會被當成目標；以 `..` 開頭的路徑會被拒絕。
+專案下任何層級的子目錄只要含有 `main.c`，就是一個編譯目標。  
+`nob` 會在 `build` 下保留原本的目錄結構，並自動建立所需的目錄。  
+請使用相對於專案根目錄的路徑：
 
-編譯所有符合上述模式的目標：
+- 路徑不能超出專案根目錄
+- 路徑不能指向根目錄下的 `build` 或其子目錄。
+
+不指定目標時，`nob` 會遞迴編譯所有目標，略過隱藏目錄和輸出目錄。
 
 ```shell
 $ ./nob
 ```
 
-編譯特定幾個目標：
+指定的子目錄若含有 `main.c`，就只編譯該目標，也可以一次指定多個目標。
 
 ```shell
-$ ./nob TARGET_DIR [...]
+$ ./nob leetcode/01
+$ ./nob hello-world leetcode/01
 ```
 
-加上 `--asan` 會啟用 AddressSanitizer 來偵測記憶體錯誤，輸出檔名會加上 `-asan` 後綴。  
+若 `leetcode` 本身沒有 `main.c`，以下指令會一次編譯其下所有層級的目標。
+
+```shell
+$ ./nob leetcode
+
+# leetcode
+#  ├─ 01
+#  │   └─ main.c
+#  └─ easy
+#      └─ 03
+#          └─ main.c
+# build
+#  └─ leetcode
+#      ├─ 01.exe
+#      └─ easy
+#          └─ 03.exe
+```
+
+加上 `--asan` 可啟用 AddressSanitizer 來偵測記憶體錯誤，輸出檔名會加上 `-asan` 後綴。  
 例如：`hello-world/main.c` → `build/hello-world-asan`。
 
 ```shell

@@ -1,12 +1,13 @@
 /* Build script.
  *
- * Every top-level folder that contains a `main.c` is one target.
- * (e.g. "./hello-world/main.c"  ->  "./build/hello-world.exe")
+ * Each subfolder containing main.c is a target, at any depth.
+ * (e.g. "./leetcode/01/main.c" -> "./build/leetcode/01.exe")
  * The "build" folder is the output folder, so it is never a target.
  *
  * Usage:
  *   ./nob                     build every program.
  *   ./nob hello-world [...]   build only the specified targets.
+ *   ./nob leetcode            build all targets below a folder without main.c.
  *   ./nob --asan [...]        build with AddressSanitizer, as "<target>-asan".
  *
  * NOTE: `./nob` itself is rebuilt when `nob.c` or `nob.h` is newer than `./nob`
@@ -50,21 +51,73 @@ static void append_asan_flags(Nob_Cmd *cmd)
 
 #define BUILD_DIR "build"
 
-/* If <dir>/main.c exists, <dir> is a folder, so no separate type check. */
-static inline bool is_program(const char *dir)
+/* Only the top-level output directory and its descendants are reserved. */
+static bool is_build_path(const char *path)
 {
-    return strcmp(dir, BUILD_DIR) != 0 && nob_file_exists(nob_temp_sprintf("%s/main.c", dir));
+    size_t len = strlen(BUILD_DIR);
+
+    return strncmp(path, BUILD_DIR, len) == 0 && (path[len] == '\0' || path[len] == '/');
 }
 
-/* True if `dir` starts with "..", which would put the output outside BUILD_DIR. */
-static bool is_parent_path(const char *dir)
+/* Normalize a project-relative path without consulting the file system. */
+static const char *normalize_path(const char *arg)
 {
-    return dir[0] == '.' && dir[1] == '.' && (dir[2] == '\0' || dir[2] == '/' || dir[2] == '\\');
+    if (!*arg || *arg == '/' || *arg == '\\' || strchr(arg, ':')) {
+        return NULL;
+    }
+    char *path = nob_temp_strdup(arg);
+    char *out = path;
+
+    while (*arg) {
+        size_t len = strcspn(arg, "/\\");
+        if (len == 2 && strncmp(arg, "..", 2) == 0) {
+            // Found `../` or `..\\`.
+            if (out == path) {
+                // Out of project root.
+                return NULL;
+            }
+
+            // Pop the last component and its separator, stopping at the project root.
+            while (out != path && out[-1] != '/')
+                out--;
+            if (out != path)
+                out--;
+
+        } else if (len && !(len == 1 && *arg == '.')) {
+            if (out != path)
+                *out++ = '/';
+            memcpy(out, arg, len);
+            out += len;
+        }
+        arg += len;
+        arg += strspn(arg, "/\\");
+    }
+
+    // A path such as "foo/.." resolves to the current directory.
+    *out = '\0';
+    return out == path ? "." : path;
+}
+
+static bool make_parent_dirs(char *path)
+{
+    for (char *p = path; *p; ++p) {
+        if (*p != '/')
+            continue;
+
+        *p = '\0';
+        bool ok = nob_mkdir_if_not_exists(path);
+        *p = '/';
+        if (!ok)
+            return false;
+    }
+
+    return true;
 }
 
 static bool build_program(const char *dir, bool asan)
 {
-    if (!nob_mkdir_if_not_exists(BUILD_DIR)) {
+    char *output = nob_temp_sprintf(BUILD_DIR "/%s%s", dir, asan ? "-asan" : "");
+    if (!make_parent_dirs(output)) {
         return false;
     }
 
@@ -75,7 +128,7 @@ static bool build_program(const char *dir, bool asan)
         append_asan_flags(&cmd);
     }
     // A separate name keeps the normal build and its .obj file intact.
-    nob_cc_output(&cmd, nob_temp_sprintf(BUILD_DIR "/%s%s", dir, asan ? "-asan" : ""));
+    nob_cc_output(&cmd, output);
     nob_cc_inputs(&cmd, nob_temp_sprintf("%s/main.c", dir));
     bool ok = nob_cmd_run(&cmd);
     nob_cmd_free(cmd);
@@ -90,37 +143,62 @@ static int compare_names(const void *lhs, const void *rhs)
     return strcmp(s1, s2);
 }
 
-/* Fills `programs` with every top-level folder that has a main.c, sorted by
- * name so the build order does not depend on the file system.
- */
-static bool find_all_programs(Nob_File_Paths *programs)
+static bool has_main(const char *dir)
 {
-    Nob_File_Paths entries = {0};
-    if (!nob_read_entire_dir(".", &entries)) {
-        return false;
+    size_t mark = nob_temp_save();
+    const char *path = nob_temp_sprintf("%s/main.c", dir);
+    bool found = nob_file_exists(path) && nob_get_file_type(path) == NOB_FILE_REGULAR;
+    nob_temp_rewind(mark);
+    return found;
+}
+
+static bool collect_program(Nob_Walk_Entry entry)
+{
+    if (entry.level == 0 || entry.type != NOB_FILE_DIRECTORY) {
+        // Skips '.' and non-directories.
+        return true;
     }
-    nob_da_foreach(const char *, name, &entries)
-    {
-        // Skip ".", "..", and hidden folders such as ".git" and ".vscode".
-        if ((*name)[0] != '.' && is_program(*name)) {
-            nob_da_append(programs, *name);
-        }
+
+    const char *path = entry.path;
+    if (path[0] == '.' && (path[1] == '/' || path[1] == '\\'))
+        path += 2;
+    if (*nob_path_name(path) == '.' || is_build_path(path)) {
+        // Skips hidden directories and build directory.
+        *entry.action = NOB_WALK_SKIP;
+        return true;
     }
-    nob_da_free(entries);
-    qsort(programs->items, programs->count, sizeof(*programs->items), compare_names);
+
+    if (has_main(path)) {
+        Nob_File_Paths *programs = entry.data;
+        const char *dir = normalize_path(path);
+        if (!dir)
+            return false;
+        nob_da_append(programs, dir);
+    }
     return true;
 }
 
-/* Strips trailing path separators, so shell completion ("hello-world/")
- * gives the same paths as "hello-world".
- */
-static const char *trim_trailing_separators(const char *arg)
+static bool find_programs(const char *root, Nob_File_Paths *programs)
 {
-    size_t len = strlen(arg);
-    while (len > 1 && (arg[len - 1] == '/' || arg[len - 1] == '\\')) {
-        len -= 1;
+    if (strcmp(root, ".") != 0 && has_main(root)) {
+        nob_da_append(programs, root);
+        return true;
     }
-    return nob_temp_sprintf("%.*s", (int)len, arg);
+
+    size_t start = programs->count;
+    if (!nob_walk_dir(root, collect_program, .data = programs))
+        return false;
+
+    size_t count = programs->count - start;
+    if (count == 0 && strcmp(root, ".") != 0) {
+        nob_log(NOB_ERROR, "No main.c found under %s", root);
+        return false;
+    }
+
+    if (count > 1) {
+        qsort(programs->items + start, count, sizeof(*programs->items), compare_names);
+    }
+    return true;
 }
 
 int main(int argc, char **argv)
@@ -136,23 +214,23 @@ int main(int argc, char **argv)
             asan = true;
             continue;
         }
-        const char *dir = trim_trailing_separators(arg);
-        if (is_parent_path(dir)) {
-            nob_log(NOB_ERROR, "%s is outside this folder: paths starting with \"..\" are not allowed", dir);
+
+        const char *dir = normalize_path(arg);
+        if (!dir || is_build_path(dir)) {
+            nob_log(NOB_ERROR, "Invalid target path: %s", arg);
             return 1;
         }
-        if (!is_program(dir)) {
-            nob_log(NOB_ERROR, "%s is not a program: %s/main.c not found", dir, dir);
+
+        if (!find_programs(dir, &programs))
             return 1;
-        }
-        nob_da_append(&programs, dir);
     }
 
     // No target given: build every program.
     if (programs.count == 0) {
-        if (!find_all_programs(&programs)) {
+        if (!find_programs(".", &programs)) {
             return 1;
         }
+
         if (programs.count == 0) {
             nob_log(NOB_WARNING, "No <folder>/main.c found");
             return 0;
@@ -162,9 +240,11 @@ int main(int argc, char **argv)
     size_t failed = 0;
     nob_da_foreach(const char *, dir, &programs)
     {
+        size_t mark = nob_temp_save();
         if (!build_program(*dir, asan)) {
             failed += 1;
         }
+        nob_temp_rewind(mark);
     }
 
     if (failed > 0) {
