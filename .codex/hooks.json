@@ -1,0 +1,43 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -c \"import runpy, subprocess; runpy.run_path(subprocess.check_output(['git','rev-parse','--show-toplevel'], encoding='utf-8').strip() + '/.codex/hooks/clangd.py', run_name='__main__')\"",
+            "commandWindows": "python -I -c \"import runpy, subprocess; runpy.run_path(subprocess.check_output(['git','rev-parse','--show-toplevel'], encoding='utf-8').strip() + '/.codex/hooks/clangd.py', run_name='__main__')\"",
+            "statusMessage": "尋找 clangd 執行檔",
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -c \"import runpy, subprocess; runpy.run_path(subprocess.check_output(['git','rev-parse','--show-toplevel'], encoding='utf-8').strip() + '/.codex/hooks/format_c.py', run_name='__main__')\"",
+            "commandWindows": "python -I -c \"import runpy, subprocess; runpy.run_path(subprocess.check_output(['git','rev-parse','--show-toplevel'], encoding='utf-8').strip() + '/.codex/hooks/format_c.py', run_name='__main__')\"",
+            "statusMessage": "記錄 C 原始碼快照",
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I -c \"import runpy, subprocess; runpy.run_path(subprocess.check_output(['git','rev-parse','--show-toplevel'], encoding='utf-8').strip() + '/.codex/hooks/format_c.py', run_name='__main__')\"",
+            "commandWindows": "python -I -c \"import runpy, subprocess; runpy.run_path(subprocess.check_output(['git','rev-parse','--show-toplevel'], encoding='utf-8').strip() + '/.codex/hooks/format_c.py', run_name='__main__')\"",
+            "statusMessage": "使用 clangd 格式化 C 程式碼",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
