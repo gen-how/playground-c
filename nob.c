@@ -33,9 +33,9 @@
 static void append_std_flags(Nob_Cmd *cmd)
 {
 #if defined(_MSC_VER) && !defined(__clang__)
-    nob_cmd_append(cmd, "/std:c11", "/utf-8", "/W4", "/WX", "/nologo", "/Z7", "/D_CRT_SECURE_NO_WARNINGS");
+    nob_cmd_append(cmd, "/I.", "/std:c11", "/utf-8", "/W4", "/WX", "/nologo", "/Z7", "/D_CRT_SECURE_NO_WARNINGS");
 #else
-    nob_cmd_append(cmd, "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-g");
+    nob_cmd_append(cmd, "-I.", "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-g");
 #endif
 }
 
