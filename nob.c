@@ -3,6 +3,7 @@
  * Each subfolder containing main.c is a target, at any depth.
  * (e.g. "./leetcode/01/main.c" -> "./build/leetcode/01.exe")
  * The "build" folder is the output folder, so it is never a target.
+ * Every build generates build/compile_commands.json for all programs.
  *
  * Usage:
  *   ./nob                     build every program.
@@ -114,25 +115,90 @@ static bool make_parent_dirs(char *path)
     return true;
 }
 
+static const char *program_command(Nob_Cmd *cmd, const char *dir, const char *output, bool asan)
+{
+    const char *source = nob_temp_sprintf("%s/main.c", dir);
+    nob_cc(cmd);
+    append_std_flags(cmd);
+    if (asan) {
+        append_asan_flags(cmd);
+    }
+    nob_cc_output(cmd, output);
+    nob_cc_inputs(cmd, source);
+    return source;
+}
+
+static char *program_output(const char *dir, bool asan)
+{
+    return nob_temp_sprintf(BUILD_DIR "/%s%s", dir, asan ? "-asan" : "");
+}
+
 static bool build_program(const char *dir, bool asan)
 {
-    char *output = nob_temp_sprintf(BUILD_DIR "/%s%s", dir, asan ? "-asan" : "");
+    char *output = program_output(dir, asan);
     if (!make_parent_dirs(output)) {
         return false;
     }
 
     Nob_Cmd cmd = {0};
-    nob_cc(&cmd);
-    append_std_flags(&cmd);
-    if (asan) {
-        append_asan_flags(&cmd);
-    }
-    // A separate name keeps the normal build and its .obj file intact.
-    nob_cc_output(&cmd, output);
-    nob_cc_inputs(&cmd, nob_temp_sprintf("%s/main.c", dir));
+    program_command(&cmd, dir, output, asan);
     bool ok = nob_cmd_run(&cmd);
     nob_cmd_free(cmd);
 
+    return ok;
+}
+
+static void append_json_string(Nob_String_Builder *json, const char *s)
+{
+    nob_da_append(json, '"');
+    for (; *s; ++s) {
+        if ((unsigned char)*s < 0x20) {
+            nob_sb_appendf(json, "\\u%04x", (unsigned int)*s);
+        } else {
+            if (*s == '"' || *s == '\\')
+                nob_da_append(json, '\\');
+            nob_da_append(json, *s);
+        }
+    }
+    nob_da_append(json, '"');
+}
+
+static bool write_compile_commands(const Nob_File_Paths *programs, bool asan)
+{
+    if (!nob_mkdir_if_not_exists(BUILD_DIR))
+        return false;
+
+    const char *root = nob_get_current_dir_temp();
+    if (!root)
+        return false;
+
+    Nob_String_Builder json = {0};
+    Nob_Cmd cmd = {0};
+    nob_sb_append_cstr(&json, "[");
+    for (size_t i = 0; i < programs->count; ++i) {
+        size_t mark = nob_temp_save();
+        const char *dir = programs->items[i];
+        cmd.count = 0;
+        const char *source = program_command(&cmd, dir, program_output(dir, asan), asan);
+        if (i)
+            nob_da_append(&json, ',');
+        nob_sb_append_cstr(&json, "\n  {\"directory\": ");
+        append_json_string(&json, root);
+        nob_sb_append_cstr(&json, ", \"file\": ");
+        append_json_string(&json, source);
+        nob_sb_append_cstr(&json, ", \"arguments\": [");
+        for (size_t j = 0; j < cmd.count; ++j) {
+            if (j)
+                nob_sb_append_cstr(&json, ", ");
+            append_json_string(&json, cmd.items[j]);
+        }
+        nob_sb_append_cstr(&json, "]}");
+        nob_temp_rewind(mark);
+    }
+    nob_sb_append_cstr(&json, "\n]\n");
+    bool ok = nob_write_entire_file(BUILD_DIR "/compile_commands.json", json.items, json.count);
+    nob_cmd_free(cmd);
+    nob_sb_free(json);
     return ok;
 }
 
@@ -225,16 +291,19 @@ int main(int argc, char **argv)
             return 1;
     }
 
-    // No target given: build every program.
-    if (programs.count == 0) {
-        if (!find_programs(".", &programs)) {
-            return 1;
-        }
+    // Keep clangd aware of all programs even when building a single target.
+    Nob_File_Paths all = {0};
+    if (!find_programs(".", &all) || !write_compile_commands(&all, asan))
+        return 1;
 
+    if (programs.count == 0) {
+        programs = all;
         if (programs.count == 0) {
             nob_log(NOB_WARNING, "No <folder>/main.c found");
             return 0;
         }
+    } else {
+        nob_da_free(all);
     }
 
     size_t failed = 0;
