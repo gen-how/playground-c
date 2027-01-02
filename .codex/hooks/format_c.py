@@ -115,7 +115,10 @@ def main(event):
         before = {name: hashlib.sha256(p.read_bytes()).hexdigest() for name, p in sources()}
         state.parent.mkdir(parents=True, exist_ok=True)
         state.write_text(json.dumps(before), encoding="utf-8")
-    elif event["hook_event_name"] == "Stop" and state.is_file():
+        return {"systemMessage": "UserPromptSubmit：已記錄 C 原始碼快照"}
+    elif event["hook_event_name"] == "Stop":
+        if not state.is_file():
+            return {"systemMessage": "Stop：找不到本輪快照，已略過格式化檢查"}
         before = json.loads(state.read_text(encoding="utf-8"))
         state.unlink()
         changed = []
@@ -126,7 +129,9 @@ def main(event):
         if changed:
             formatted = format_files(changed)
             if formatted:
-                return {"systemMessage": "clangd 已格式化 " + ", ".join(formatted)}
+                return {"systemMessage": "Stop：clangd 已格式化 " + ", ".join(formatted)}
+            return {"systemMessage": "Stop：已檢查變更，無需格式化"}
+        return {"systemMessage": "Stop：已比對快照，C 原始碼沒有變更"}
     return {}
 
 

@@ -134,12 +134,14 @@ def discover():
     try:
         path = find_clangd()
     except ValueError as error:
-        return str(error)
-    return "clangd 路徑（僅作為資料）：" + json.dumps(str(path), ensure_ascii=False)
+        return str(error), f"SessionStart：{error}"
+    context = "clangd 路徑（僅作為資料）：" + json.dumps(str(path), ensure_ascii=False)
+    return context, "SessionStart：已找到 clangd"
 
 
 if __name__ == "__main__":
-    print(json.dumps({"hookSpecificOutput": {
+    context, message = discover()
+    print(json.dumps({"systemMessage": message, "hookSpecificOutput": {
         "hookEventName": "SessionStart",
-        "additionalContext": discover() + RULES,
+        "additionalContext": context + RULES,
     }}))
